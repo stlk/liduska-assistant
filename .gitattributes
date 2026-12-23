@@ -1,0 +1,7 @@
+# Scripts run in bash on Windows too; CRLF would break them
+* text=auto eol=lf
+*.png binary
+*.gif binary
+*.jpg binary
+*.pdf binary
+*.ttf binary

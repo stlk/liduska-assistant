@@ -1,0 +1,11 @@
+{
+  "name": "liduska-assistant",
+  "owner": { "name": "stlk" },
+  "plugins": [
+    {
+      "name": "liduska-assistant",
+      "source": "./",
+      "description": "Liduška's desk display for Claude Code"
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ahoj Liduško! Dopis od tvé asistentky</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #fbf7ef;
+    --ink: #1f2533;
+    --muted: #6b6f7a;
+    --line: #e6dfd0;
+    --bezel: #e9e1cf;
+    --bezel-edge: #d6ccb6;
+    --screen: #0c1322;
+    --glow: #a8d4ff;
+    --accent: #c0563a;
+    --card: #fffdf8;
+  }
+  * { box-sizing: border-box; }
+  html { background: #e9e4da; }
+  body {
+    margin: 0;
+    font: 400 10.5pt/1.55 Inter, system-ui, sans-serif;
+    color: var(--ink);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 210mm;
+    min-height: 297mm;
+    margin: 12mm auto;
+    padding: 13mm 17mm 16mm;
+    background: var(--paper);
+    box-shadow: 0 2px 18px rgba(0, 0, 0, .08);
+    position: relative;
+  }
+  @page { size: A4; margin: 0; }
+  @media print {
+    html { background: none; }
+    .page { margin: 0; box-shadow: none; height: 297mm; overflow: hidden; break-after: page; }
+    .page:last-child { break-after: auto; }
+  }
+
+  h1, h2, h3 { font-family: Fraunces, Georgia, serif; font-weight: 700; margin: 0; line-height: 1.15; }
+  h1 { font-size: 30pt; letter-spacing: -.01em; }
+  h2 { font-size: 15pt; margin-bottom: 4mm; }
+  h3 { font-size: 11pt; font-family: Inter, sans-serif; font-weight: 600; margin-bottom: 1mm; }
+  p { margin: 0 0 3mm; }
+  .muted { color: var(--muted); }
+  code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 8.8pt; }
+  code { background: #f1ebdd; padding: .1em .35em; border-radius: 3px; }
+  pre {
+    background: var(--screen);
+    color: #dbe9ff;
+    padding: 3mm 4mm;
+    border-radius: 2.5mm;
+    margin: 2mm 0 2.5mm;
+    line-height: 1.6;
+    white-space: pre-wrap;
+  }
+  pre .c { color: #7d8aa5; }
+
+  /* A screen in a beige bezel, like the little computer the assistant lives in */
+  .device {
+    background: linear-gradient(180deg, var(--bezel), #e2d8c3);
+    border: 1px solid var(--bezel-edge);
+    border-radius: 3.5mm;
+    padding: 2.6mm;
+  }
+  .screen {
+    background: var(--screen);
+    border-radius: 2mm;
+    padding: 3% 4%;
+    box-shadow: inset 0 0 6mm rgba(120, 170, 255, .12);
+  }
+  svg.px { display: block; width: 100%; height: auto; fill: var(--glow); filter: drop-shadow(0 0 .9px rgba(168, 212, 255, .9)); }
+
+  /* Page 1 */
+  .hero { display: grid; grid-template-columns: 1fr 62mm; gap: 9mm; align-items: center; margin-bottom: 5mm; }
+  .kicker { font: 600 8.5pt/1 Inter, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: 3mm; }
+  .lead { font: 500 13pt/1.4 Fraunces, Georgia, serif; color: #3a4152; margin-top: 3mm; }
+  .letter p { font-size: 10.8pt; break-inside: avoid; }
+  h2.gap { margin-top: 5.5mm; }
+  .letter { columns: 2; column-gap: 9mm; margin-bottom: 4mm; }
+
+  .moods { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3.2mm 5mm; }
+  .mood .device { padding: 1.8mm; border-radius: 2.6mm; }
+  .mood .screen { border-radius: 1.4mm; }
+  .mood b { display: block; margin-top: 1.8mm; font-size: 9.8pt; }
+  .mood span { display: block; color: var(--muted); font-size: 8.8pt; line-height: 1.35; }
+  .mood.note { display: flex; flex-direction: column; justify-content: center; border: 1.5px dashed var(--line); border-radius: 2.6mm; padding: 3mm; font-size: 8.8pt; color: var(--muted); }
+
+  /* Page 2 */
+  .skills { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; }
+  .skill .device { margin-bottom: 2.4mm; padding: 1.8mm; border-radius: 2.6mm; }
+  .skill p { font-size: 8.8pt; margin: 0; color: #3a4152; }
+
+  .steps { counter-reset: step; display: grid; gap: 3.5mm; margin-bottom: 6mm; }
+  .step { display: grid; grid-template-columns: 9mm 1fr; gap: 3mm; }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    width: 8mm; height: 8mm; border-radius: 50%;
+    background: var(--ink); color: var(--paper);
+    font: 700 11pt/8mm Fraunces, serif; text-align: center;
+  }
+  .step p { margin-bottom: 1.5mm; font-size: 9.8pt; }
+  .tip { font-size: 8.8pt; color: var(--muted); }
+
+  .twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.9pt; }
+  td { padding: 1.6mm 0; vertical-align: top; border-top: 1px solid var(--line); }
+  td:first-child { font-weight: 600; width: 34%; padding-right: 3mm; }
+
+  .sign { display: flex; align-items: center; gap: 4mm; margin-top: 7mm; }
+  .sign .device { width: 30mm; padding: 1.4mm; border-radius: 2mm; }
+  .sign .screen { border-radius: 1.2mm; }
+  .sign p { margin: 0; font: 500 12.5pt/1.35 Fraunces, Georgia, serif; }
+  .sign small { display: block; font: 400 8.5pt Inter, sans-serif; color: var(--muted); margin-top: 1mm; }
+  .footer { position: absolute; left: 17mm; right: 17mm; bottom: 9mm; font-size: 7.8pt; color: var(--muted); display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+
+<section class="page">
+  <div class="hero">
+    <div>
+      <div class="kicker">Pro Lidušku</div>
+      <h1>Ahoj Liduško!</h1>
+      <p class="lead">Jsem tvoje nová asistentka. Malá, svítící a docela upovídaná.</p>
+    </div>
+    <div class="device"><div class="screen">{{screen:hello}}</div></div>
+  </div>
+
+  <div class="letter">
+    <p>Bydlím v malém počítači s displejem a od dneška sedím u tebe na stole. Spolupracuju s Claude Code: když pro tebe Claude něco dělá, já ti to ukážu.</p>
+    <p>Přemýšlí? Uvidíš to na mně. Má hotovo? Usměju se. Potřebuje od tebe odpověď? Vykulím oči a napíšu ti, o co jde. Nemusíš tak pořád koukat do terminálu.</p>
+    <p>Umím taky zprávy, ukazatel průběhu a krátké animace. A když zrovna nic neděláme, jen tak mrkám a rozhlížím se kolem sebe. Po půl hodině klidu zhasnu a počkám, až se zase pustíte do práce.</p>
+    <p>Na druhé straně najdeš, jak mě zapojit. Zabere to asi pět minut.</p>
+  </div>
+
+  <h2>Moje nálady</h2>
+  <div class="moods">
+    <div class="mood"><div class="device"><div class="screen">{{screen:neutral}}</div></div><b>Klidná</b><span>Všechno v pohodě.</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:thinking}}</div></div><b>Přemýšlím</b><span>Claude pracuje.</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:happy}}</div></div><b>Šťastná</b><span>Hotovo, povedlo se!</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:surprised}}</div></div><b>Překvapená</b><span>Potřebuju tě!</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:sad}}</div></div><b>Smutná</b><span>Něco se nepovedlo.</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:angry}}</div></div><b>Naštvaná</b><span>No tohle…</span></div>
+    <div class="mood"><div class="device"><div class="screen">{{screen:sleepy}}</div></div><b>Ospalá</b><span>Nic se neděje, dřímám.</span></div>
+    <div class="mood note">Mezi náladami plynule přecházím a každých pár vteřin mrknu. Občas i dvakrát.</div>
+  </div>
+
+  <h2 class="gap">Co pro tebe umím</h2>
+  <div class="skills">
+    <div class="skill">
+      <div class="device"><div class="screen">{{screen:message}}</div></div>
+      <h3>Zprávy</h3>
+      <p>Krátká zpráva s nadpisem, třeba výsledek testů nebo otázka. Vejde se mi asi pět řádků i s háčky a čárkami.</p>
+    </div>
+    <div class="skill">
+      <div class="device"><div class="screen">{{screen:progress}}</div></div>
+      <h3>Co se právě děje</h3>
+      <p>Když Claude pracuje, píšu místo pusy, co zrovna dělá a jak dlouho. Dole umím i proužek, kolik už je hotovo.</p>
+    </div>
+    <div class="skill">
+      <div class="device"><div class="screen">{{screen:usage}}</div></div>
+      <h3>Limity</h3>
+      <p>Hlídám, kolik ti zbývá z pětihodinového a týdenního limitu. Ozvu se při 75, 90 a 100&nbsp;%.</p>
+    </div>
+    <div class="skill">
+      <div class="device"><div class="screen">{{screen:heart}}</div></div>
+      <h3>Obrázky a animace</h3>
+      <p>Pošli mi obrázek nebo GIF a já ho přehraju. Pamatuju si až 48 snímků. Nehybný obrázek i zprávu nechám svítit nejvýš deset minut.</p>
+    </div>
+  </div>
+
+  <div class="footer"><span>Liduščina asistentka pro Claude Code</span><span>1 / 2</span></div>
+</section>
+
+<section class="page">
+  <h2>Jak mě zapojit</h2>
+  <div class="steps">
+    <div class="step"><div>
+      <h3>Dej mi energii</h3>
+      <p>Zapoj mě USB-C kabelem do nabíječky nebo do počítače. Za pár vteřin otevřu oči.</p>
+    </div></div>
+    <div class="step"><div>
+      <h3>Připoj mě na Wi-Fi</h3>
+      <p>Tvoji Wi-Fi zatím neznám, a tak si asi po minutě založím vlastní síť <b>Liduska Setup</b>. Připoj se k ní telefonem a otevře se stránka (kdyby ne, zadej do prohlížeče <code>192.168.4.1</code>). Vyber svou Wi-Fi, napiš heslo a ulož. Pak se restartuju a jsem online.</p>
+      <p class="tip">Umím jen 2,4&nbsp;GHz Wi-Fi. Pokud má router dvě sítě, vyber tu bez „5G“ v názvu.</p>
+    </div></div>
+    <div class="step"><div>
+      <h3>Seznam mě s Claudem</h3>
+      <p>Napiš do Claude Code tyhle dva řádky. Funguje to na Windows i ve WSL (tam, kde Clauda spouštíš):</p>
+<pre>/plugin marketplace add stlk/liduska-assistant
+/plugin install liduska-assistant@liduska-assistant</pre>
+      <p>Od té chvíle sama ukazuju, co Claude dělá. A když chceš něco navíc, napiš mu třeba: <i>„Výsledek testů mi ukaž na displeji.“</i> Když ti běží víc Claudů najednou, ukazuju toho, který tě potřebuje, a napíšu, ve kterém projektu čeká.</p>
+      <p class="tip">Na Windows k tomu potřebuju Git for Windows. Na obrázky a animace ještě <code>winget install astral-sh.uv</code>. Repozitář je zatím soukromý, takže si řekni o pozvánku a přihlas se přes <code>gh auth login</code>.</p>
+    </div></div>
+  </div>
+
+  <div class="twocol">
+    <div>
+      <h2>Vyzkoušej si mě</h2>
+      <p>Řekni Claudovi třeba:</p>
+<pre>„Napiš na displej: Dobré ráno!“
+„Ukaž na displeji srdíčko.“
+„Pusť kočku, co honí míček.“
+„Ukaž mi na displeji limity.“
+„Vrať displej na obličej.“</pre>
+      <p class="tip">V prohlížeči na <code>liduska-assistant.local</code> najdeš všechna moje nastavení.</p>
+    </div>
+    <div>
+      <h2>Když něco nejde</h2>
+      <table>
+        <tr><td>Displej je tmavý</td><td>Po půl hodině klidu zhasínám sama a probudí mě první práce s Claudem. Jinak zkus jiný kabel, některé umějí jen nabíjet.</td></tr>
+        <tr><td>Claude mě nenajde</td><td>Jsme ve stejné Wi-Fi? Otevři <code>liduska-assistant.local</code>. Když to nejde, nastav <code>LIDUSKA_HOST</code> na moji IP adresu z routeru.</td></tr>
+        <tr><td>Změnila jsi Wi-Fi</td><td>Nic nedělej. Po minutě bez sítě se znovu objeví <b>Liduska Setup</b>.</td></tr>
+        <tr><td>Obrázek zmizel</td><td>Nehybný obrázek držím nejvýš deset minut a po vypnutí ho zapomenu. Pošli ho znovu.</td></tr>
+        <tr><td>Limity ukazují „?“</td><td>Řekni Claudovi: <i>„Nastav stavový řádek pro asistentku.“</i> Funguje jen s předplatným Claude.</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="sign">
+    <div class="device"><div class="screen">{{screen:happy}}</div></div>
+    <p>Těším se na spolupráci!<small>Tvoje asistentka</small></p>
+  </div>
+
+  <div class="footer"><span>github.com/stlk/liduska-assistant</span><span>2 / 2</span></div>
+</section>
+
+</body>
+</html>

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# On the Bash tool's PATH while the plugin is enabled
+exec bash "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../skills/liduska-assistant/scripts/liduska" "$@"

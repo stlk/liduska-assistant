@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Claude Code status line: passes Claude's usage limits on to the display.
+# The status line is the only place Claude Code hands them out, and a plugin cannot set it,
+# so it goes into settings.json by hand (the SessionStart hook keeps the launcher fresh):
+#   "statusLine": { "type": "command", "command": "bash ~/.claude/liduska-statusline" }
+# To keep a status line you already have, give its command as the one argument:
+#   "command": "bash ~/.claude/liduska-statusline 'your old command'"
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+CLI="${LIDUSKA_CLI:-$HERE/liduska}"  # override for testing
+STATE="${TMPDIR:-/tmp}/liduska-hook"
+mkdir -p "$STATE"
+
+input="$(cat)"
+# rate_limits.<window> is a flat object: cut it out, then read its numbers (whole part only)
+window() { printf '%s' "$input" | tr -d '\n' | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\{[^}]*\}" | head -n1; }
+number() { printf '%s' "$1" | sed -nE "s/.*\"$2\"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p"; }
+five="$(window five_hour)" week="$(window seven_day)"
+p5="$(number "$five" used_percentage)" r5="$(number "$five" resets_at)"
+pw="$(number "$week" used_percentage)" rw="$(number "$week" resets_at)"
+
+# What the terminal shows: your own status line, or else the two numbers
+if [[ $# -gt 0 ]]; then
+  printf '%s' "$input" | bash -c "$1"
+else
+  line=""
+  [[ -n "$p5" ]] && line="5 h $p5 %"
+  [[ -n "$pw" ]] && line="${line:+$line · }týden $pw %"
+  echo "$line"
+fi
+
+[[ "${LIDUSKA_HOOKS:-1}" == 0 ]] && exit 0
+[[ -n "$p5$pw" ]] || exit 0  # no subscription limits, or no answer from Claude yet
+[[ -n "$(find "$STATE/offline" -mmin -1 2>/dev/null)" ]] && exit 0
+
+clock() { date -d "@$1" "+$2" 2>/dev/null || date -r "$1" "+$2" 2>/dev/null; }  # GNU, then BSD
+level() { if (( $1 >= 100 )); then echo 100; elif (( $1 >= 90 )); then echo 90; elif (( $1 >= 75 )); then echo 75; else echo 0; fi; }
+days=(ne po út st čt pá so ne)
+args=() show=0
+# This runs several times a second, and a window can be missing from one call and back in
+# the next. So each window is followed on its own and sent only when its number has changed
+follow() { # follow <key> <percent> <resets_at> <reset time as text>
+  local key=$1 pct=$2 reset=$3 text=$4 lvl was=0 seen
+  [[ -n "$pct" ]] || return 0
+  # Unchanged numbers are sent again after 10 minutes: the display forgets them when it restarts
+  [[ "$(cat "$STATE/usage-$key" 2>/dev/null)" == "$pct $reset" && -n "$(find "$STATE/usage-$key" -mmin -10 2>/dev/null)" ]] && return 0
+  echo "$pct $reset" > "$STATE/usage-$key"
+  args+=("$key=$pct")
+  [[ -n "$reset" ]] && args+=("${key}s=$(( reset > $(date +%s) ? reset - $(date +%s) : 0 ))" "${key}r=$text")
+  # Put the usage screen up once each time the window passes 75, 90 or 100 %
+  lvl="$(level "$pct")"
+  seen="$(cat "$STATE/usage-level-$key" 2>/dev/null)"
+  [[ "${seen%:*}" == "$reset" ]] && was="${seen##*:}"
+  if (( lvl > was )); then (( lvl >= 100 )) && show=30; (( show )) || show=10; fi
+  echo "$reset:$lvl" > "$STATE/usage-level-$key"
+}
+follow h5 "$p5" "$r5" "${r5:+$(clock "$r5" %-H:%M)}"
+follow w "$pw" "$rw" "${rw:+${days[$(clock "$rw" %u)]} $(clock "$rw" %-H:%M)}"
+[[ ${#args[@]} -gt 0 ]] || exit 0
+(( show > 0 )) && args+=("show=$show")
+
+# Never keep the status line waiting for the display
+( "$CLI" usage-set "${args[@]}" >/dev/null 2>&1 || touch "$STATE/offline" ) </dev/null >/dev/null 2>&1 &
+exit 0

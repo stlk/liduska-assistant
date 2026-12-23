@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Claude Code hook: mirrors what Claude is doing on the display.
+# Registered (async) for SessionStart, UserPromptSubmit, Notification, PreToolUse, PostToolUse,
+# Stop, StopFailure and SessionEnd in hooks/hooks.json. Set LIDUSKA_HOOKS=0 to silence it.
+#
+# Several Claude sessions can run at once and there is only one face, so each session
+# records its own state and the display shows the most urgent one:
+#   waiting (permission question) > thinking > failed > done > idle; no session at all = sleepy
+set -uo pipefail
+# Braces make bash parse the whole file before running, so editing it while a
+# Stop hook sleeps cannot make the sleeping run resume in the middle of new code
+{
+[[ "${LIDUSKA_HOOKS:-1}" == 0 ]] && exit 0
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+CLI="${LIDUSKA_CLI:-$HERE/liduska}"  # override for testing
+STATE="${TMPDIR:-/tmp}/liduska-hook"
+SESS="$STATE/sessions"  # one file per session: state, its detail and the project, a line each
+mkdir -p "$SESS"
+
+input="$(cat)"
+field() { # first JSON string value for a key; enough for the flat hook payloads
+  printf '%s' "$input" | sed -nE "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*)\".*/\\1/p" | head -n1 | sed -E 's/\\"/"/g; s/\\n/ /g'
+}
+event="$(field hook_event_name)"
+session="$(field session_id)"
+session="${session//[^A-Za-z0-9_-]/}"
+me="$SESS/${session:-unknown}"
+project="$(field cwd)"
+project="${project%[/\\]}"
+project="${project##*[/\\]}"  # last folder of the working directory, also for C:\\paths
+started="$STATE/${session:-unknown}.started"
+question="$STATE/question"  # the permission question on screen right now, if any
+HAPPY_AFTER="${LIDUSKA_HAPPY_AFTER:-30}"  # seconds of work before finishing earns a happy face
+STALE_MIN="${LIDUSKA_STALE_MIN:-720}"     # a session silent this long died without a SessionEnd
+
+run() { "$CLI" "$@" >/dev/null 2>&1; }
+set_state() { printf '%s\n%s\n%s\n' "$1" "${2:-}" "$project" > "$STATE/tmp.$$" && mv "$STATE/tmp.$$" "$me"; }
+# The display did not answer a moment ago: leave it alone for a minute
+offline() { [[ -n "$(find "$STATE/offline" -mmin -1 2>/dev/null)" ]]; }
+connect() { # resolve the address once per event, not once per command
+  [[ -z "${LIDUSKA_HOST:-}" && -z "${LIDUSKA_CLI:-}" ]] && export LIDUSKA_HOST="$("$CLI" host 2>/dev/null)"
+  return 0
+}
+
+# Sessions fire hooks at the same time; only one may read the states and redraw
+lock() {
+  local i
+  for i in {1..50}; do
+    mkdir "$STATE/lock" 2>/dev/null && break
+    sleep 0.1
+  done  # after 5 s the holder is taken for dead
+  trap 'rmdir "$STATE/lock" 2>/dev/null' EXIT
+}
+unlock() { rmdir "$STATE/lock" 2>/dev/null; trap - EXIT; }
+
+# Shows the most urgent state of all sessions and leaves it in BEST.
+# "render dismiss" also hides a message that is not a pending question
+render() {
+  local f state text proj rank best_rank=-1 best_text="" best_proj="" busy=0 title
+  BEST=none
+  find "$SESS" -type f -mmin "+$STALE_MIN" -delete 2>/dev/null
+  # Newest first, so of two equally urgent sessions the later one is shown
+  while IFS= read -r f; do
+    state="" text="" proj=""
+    { IFS= read -r state; IFS= read -r text; IFS= read -r proj; } < "$SESS/$f" 2>/dev/null
+    case "$state" in
+      waiting) rank=4 ;; thinking) rank=3 ;; failed) rank=2 ;; done) rank=1 ;; *) rank=0 state=idle ;;
+    esac
+    (( rank >= 3 )) && busy=$((busy + 1))
+    (( rank > best_rank )) && { best_rank=$rank BEST=$state best_text=$text best_proj=$proj; }
+  done < <(ls -t "$SESS" 2>/dev/null)
+
+  connect
+  # How many sessions are at work; the display shows two or more as pips
+  if [[ "$(cat "$STATE/busy" 2>/dev/null)" != "$busy" ]]; then
+    run sessions "$busy" && echo "$busy" > "$STATE/busy"
+  fi
+  if [[ "$BEST" == waiting ]]; then
+    run mood surprised
+    # The title says which project is asking; it has room for about 18 characters
+    title="${best_proj:0:12} čeká"
+    [[ -n "$best_proj" ]] || title="Claude čeká"
+    if [[ "$(cat "$question" 2>/dev/null)" != "$title: $best_text" ]]; then
+      run say -s 0 -t "$title" "$best_text" && printf '%s' "$title: $best_text" > "$question"
+    fi
+    return
+  fi
+  if [[ -e "$question" || "${1:-}" == dismiss ]]; then
+    rm -f "$question"
+    run dismiss
+  fi
+  case "$BEST" in
+    thinking) run mood thinking ;;
+    failed) run mood sad ;;
+    done) run mood happy ;;
+    idle) run mood neutral ;;
+    none) run mood sleepy ;;
+  esac
+}
+
+update() { # update <state> [detail] [dismiss]: record this session's state and redraw
+  lock
+  set_state "$1" "${2:-}"
+  render "${3:-}"
+  unlock
+}
+
+case "$event" in
+  SessionStart)
+    # Compaction restarts the session in the middle of the work; it is still thinking
+    [[ "$(field source)" == compact ]] && exit 0
+    # The status line cannot use the plugin's folder, which moves with every update,
+    # so keep a launcher for it at a path that stays put
+    shim="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/liduska-statusline"
+    want="#!/usr/bin/env bash
+exec bash \"$HERE/statusline\" \"\$@\""
+    [[ "$(cat "$shim" 2>/dev/null)" == "$want" ]] || printf '%s\n' "$want" > "$shim" 2>/dev/null
+    update idle ;;
+  UserPromptSubmit)
+    date +%s > "$started"
+    update thinking
+    rm -f "$STATE/activity"
+    run activity "" ;;
+  Notification)
+    msg="$(field message)"
+    type="$(field notification_type)"
+    if [[ "$type" == idle_prompt || "$msg" == *"waiting for your input"* ]]; then
+      exit 0  # Claude finished earlier and is just idle; the Stop face stays
+    fi
+    if [[ "$msg" =~ permission\ to\ use\ (.+)$ ]]; then
+      text="Můžu použít ${BASH_REMATCH[1]}?"
+    else
+      text="${msg:-Potřebuju tě u počítače.}"
+    fi
+    update waiting "$text" ;;
+  PreToolUse)
+    # Caption under the thinking face. Runs for every tool, so it does as little as it can
+    tool="$(field tool_name)"
+    tool="${tool##*__}"  # mcp__server__tool -> tool
+    tool="${tool:0:12}"
+    [[ -n "$tool" && "$(cat "$STATE/activity" 2>/dev/null)" != "$tool" ]] || exit 0
+    offline && exit 0
+    connect
+    if run activity "$tool"; then echo "$tool" > "$STATE/activity"; else touch "$STATE/offline"; fi ;;
+  PostToolUse)
+    # Cheap no-op unless this session's permission question is up: the tool ran, so it was answered
+    if [[ "$(head -n1 "$me" 2>/dev/null)" != waiting ]]; then
+      [[ -e "$me" ]] && touch "$me"  # still alive, however long the task runs
+      exit 0
+    fi
+    update thinking ;;
+  Stop)
+    start="$(cat "$started" 2>/dev/null || echo 0)"
+    rm -f "$started"
+    if (( $(date +%s) - start < HAPPY_AFTER )); then
+      update idle "" dismiss  # quick answer, nothing to celebrate
+      exit 0
+    fi
+    token="$$-$RANDOM"
+    update done "$token" dismiss
+    [[ "${LIDUSKA_USAGE_ON_DONE:-0}" == 1 ]] && run usage 8
+    # Back to idle after a minute unless this session did something else meanwhile
+    sleep "${LIDUSKA_HAPPY_FOR:-60}"
+    lock
+    if [[ "$(cat "$me" 2>/dev/null)" == $'done\n'"$token" ]]; then
+      set_state idle
+      render
+    fi
+    unlock ;;
+  StopFailure)
+    lock
+    set_state failed
+    render
+    # Another session's question matters more than this one's bad news
+    [[ "$BEST" == waiting ]] || run say -s 30 -t "Jejda" "Claudovi se něco pokazilo. Mrkni do terminálu."
+    unlock ;;
+  SessionEnd)
+    lock
+    rm -f "$me" "$started"
+    render dismiss
+    unlock ;;
+esac
+exit 0
+}

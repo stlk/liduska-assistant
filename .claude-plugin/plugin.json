@@ -1,0 +1,6 @@
+{
+  "name": "liduska-assistant",
+  "description": "Liduška's desk display: an animated OLED face that shows what Claude Code is doing, plus messages, progress and pictures",
+  "author": { "name": "stlk" },
+  "repository": "https://github.com/stlk/liduska-assistant"
+}

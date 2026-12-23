@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Control Liduška's assistant display (ESPHome web_server REST API).
+# Runs in bash on macOS, Linux, WSL and Git Bash on Windows; needs curl (uv for images).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+NAME="liduska-assistant.local"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/liduska-host"
+
+# Finds the display's IPv4 address. IPv4 only: macOS waits ~5 s for an IPv6 answer the
+# board never sends. WSL2 cannot do mDNS (.local), so there Windows is asked. The answer
+# is cached so hooks stay fast; the cache is checked with a short request first.
+resolve_host() {
+  if [[ -n "${LIDUSKA_HOST:-}" ]]; then echo "$LIDUSKA_HOST"; return; fi
+  local ip=""
+  if [[ -s "$CACHE" ]]; then
+    ip="$(cat "$CACHE")"
+    curl -4 -s --max-time 1 -o /dev/null "http://$ip/liduska/info" && { echo "$ip"; return; }
+  fi
+  ip="$(curl -4 -s --max-time 4 -o /dev/null -w '%{remote_ip}' "http://$NAME/liduska/info" || true)"
+  if [[ -z "$ip" ]] && grep -qi microsoft /proc/version 2>/dev/null; then
+    ip="$(powershell.exe -NoProfile -Command "(Resolve-DnsName $NAME -Type A -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress" 2>/dev/null | tr -d '\r' || true)"
+  fi
+  if [[ -z "$ip" ]]; then echo "$NAME"; return; fi
+  mkdir -p "$(dirname "$CACHE")" && echo "$ip" > "$CACHE"
+  echo "$ip"
+}
+
+case "${1:-}" in ""|-h|--help|help|look) BASE="" ;; *) BASE="http://$(resolve_host)" ;; esac
+
+post() { # post <path> [key=value ...] -- values are URL-encoded
+  local path="$1"; shift
+  local args=()
+  for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+  curl -4 -fsS --max-time 8 -X POST -H "Content-Length: 0" -G ${args[@]+"${args[@]}"} "$BASE${path// /%20}" -o /dev/null
+}
+
+usage() {
+  cat <<EOF
+Usage: liduska <command> [args]
+  mood <neutral|happy|sad|angry|surprised|sleepy|thinking>
+  talk <on|off>                      animate the mouth
+  say [-t TITLE] [-s SECONDS] TEXT   show a message for SECONDS (default 15, 0 = the longest
+                                     allowed; a message or still stays 10 minutes at most)
+  progress <0-100|off>               bar along the bottom edge
+  image FILE... [options]            show a still or animation (PNG/GIF/WebP/folder);
+                                     options: --fps N --seconds N --once --fit cover
+                                     --invert --dither --preview out.png (see --help)
+  dismiss                            hide the message, keep the rest
+  usage [SECONDS]                    show Claude's usage limits (default 10 s, 60 at most);
+                                     needs the status line, see the README
+  activity [TEXT]                    caption under the thinking face (the hooks set it)
+  clear                              back to the face: drops message, image, progress, talking
+  status                             print current state as JSON lines
+  info                               display size and how many animation frames fit in RAM
+  host                               print the display's address (resolved and cached)
+  look [FILE]                        photo of the display from \$LIDUSKA_CAM; prints the path
+Host: \$LIDUSKA_HOST, else liduska-assistant.local (cached in ~/.cache/liduska-host)
+EOF
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  mood)
+    post /select/Mood/set "option=${1:?mood name required}" ;;
+  talk)
+    case "${1:-}" in
+      on) post /switch/Talking/turn_on ;;
+      off) post /switch/Talking/turn_off ;;
+      *) usage; exit 2 ;;
+    esac ;;
+  say)
+    title="" secs=15
+    while getopts "t:s:" opt; do
+      case "$opt" in t) title="$OPTARG" ;; s) secs="$OPTARG" ;; *) usage; exit 2 ;; esac
+    done
+    shift $((OPTIND - 1))
+    text="${*:?text required}"
+    post "/number/Message Seconds/set" "value=$secs"
+    post /text/Title/set "value=${title:0:64}"
+    post /text/Message/set "value=${text:0:255}" ;;
+  progress)
+    v="${1:?0-100 or off}"; [[ "$v" == off ]] && v=-1
+    post /number/Progress/set "value=$v" ;;
+  image)
+    command -v uv >/dev/null || { echo "pictures need uv: https://docs.astral.sh/uv/getting-started/installation/" >&2; exit 2; }
+    LIDUSKA_HOST="${BASE#http://}" exec uv run --quiet --script "$HERE/liduska_image.py" "$@" ;;
+  dismiss)
+    post /text/Message/set "value=" ;;
+  usage)
+    post /liduska/usage "show=${1:-10}" ;;
+  usage-set)  # usage-set key=value...: fresh numbers from the status line script
+    post /liduska/usage "$@" ;;
+  activity)
+    text="${*:-}"
+    post /text/Caption/set "value=${text:0:24}" ;;
+  sessions)
+    post /number/Sessions/set "value=${1:?count required}" ;;
+  clear)
+    post /button/Clear/press ;;
+  look)
+    [[ -n "${LIDUSKA_CAM:-}" ]] || { echo "set LIDUSKA_CAM to a camera snapshot URL" >&2; exit 2; }
+    out="${1:-${TMPDIR:-/tmp}/liduska-look.jpg}"
+    # The first frame can be several seconds old when the camera idles; take the next one
+    curl -4 -fsS --max-time 15 -o /dev/null "$LIDUSKA_CAM"
+    sleep 0.5
+    curl -4 -fsS --max-time 15 -o "$out" "$LIDUSKA_CAM"
+    if [[ -n "${LIDUSKA_CAM_ROTATE:-}" ]]; then
+      if command -v sips >/dev/null; then
+        sips -r "$LIDUSKA_CAM_ROTATE" "$out" >/dev/null
+      else
+        uv run --quiet --with pillow python -c "import sys; from PIL import Image; Image.open(sys.argv[1]).rotate(-int(sys.argv[2]), expand=True).save(sys.argv[1])" "$out" "$LIDUSKA_CAM_ROTATE"
+      fi
+    fi
+    echo "$out" ;;
+  host)
+    echo "${BASE#http://}" ;;
+  info)
+    curl -4 -fsS --max-time 8 "$BASE/liduska/info"; echo ;;
+  status)
+    for p in /select/Mood /switch/Talking /text/Title /text/Message /number/Progress "/number/Message Seconds" /binary_sensor/Away /liduska/usage; do
+      curl -4 -fsS --max-time 8 -G "$BASE${p// /%20}"; echo
+    done ;;
+  ""|-h|--help|help) usage ;;
+  *) usage; exit 2 ;;
+esac
