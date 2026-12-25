@@ -131,6 +131,13 @@ se při tom zmenší na spodních 18 px.
   Tahoma 11 bez vyhlazování je nejčitelnější a diakritika sedí.
 - Na LRCLIB odchází název skladby a interpret; vypíná `--no-lyrics`.
 
+**Zpožděný text (opraveno).** První verze se ptala na pozici jednou za vteřinu a
+brala odpověď jako aktuální. Měření ukázalo, že přehrávač pozici hlásí zřídka a
+skokem: za 6 s se změnila dvakrát a poskočila o 4,51 s, zatímco hodiny šly 2,39 s
+— údaj tedy bývá i několik vteřin starý. Teď se čte 10x za vteřinu a hodiny se
+ukotví v okamžiku změny; zbytková chyba (`drift`) je ±0,03 s. Na zbytek, kdyby
+vadil (vyrovnávací paměť zvuku), je `--lyrics-offset`.
+
 **Zádrhel s Pythonem.** `winsdk` nemá balíček pro 3.14, takže skript potřebuje
 3.10–3.12. Při přechodu na 3.12 se ukázalo, že **Windows Application Control
 blokuje kopie `python.exe`**, které si `uv` dělá pro virtuální prostředí

@@ -243,59 +243,69 @@ class NowPlaying(threading.Thread):
         self.pos_at = time.monotonic()
         self.playing = False
         self.note = None           # co napsat do logu (nová skladba, text nenalezen)
+        self.drift = 0.0           # o kolik se dopočítaná pozice minula se skutečnou
         self.error = None
 
-    def _snapshot(self):
+    def run(self):
+        """Pozici hlásí přehrávač zřídka a skokem, takže se ptáme 10x za vteřinu
+        a hodiny ukotvíme přesně v okamžiku, kdy se ohlášená hodnota změní.
+        Mezi tím se dopočítává z hodin. Jméno skladby stačí hlídat jednou za vteřinu."""
         import asyncio
         from winsdk.windows.media.control import \
             GlobalSystemMediaTransportControlsSessionManager as Manager
 
-        async def grab():
-            mgr = await Manager.request_async()
-            s = mgr.get_current_session()
-            if s is None:
-                return None
-            props = await s.try_get_media_properties_async()
-            tl = s.get_timeline_properties()
-            return {
-                "artist": props.artist or "", "title": props.title or "",
-                "album": props.album_title or "",
-                "pos": tl.position.total_seconds(),
-                "dur": tl.end_time.total_seconds(),
-                "playing": int(s.get_playback_info().playback_status) == 4,
-            }
-
         loop = asyncio.new_event_loop()
+        seen = {}                       # klíč -> text (i prázdný, ať se nehledá pořád)
+        last_pos = None
+        tick = 0
         try:
-            return loop.run_until_complete(grab())
-        finally:
-            loop.close()
+            mgr = loop.run_until_complete(Manager.request_async())
+        except Exception as e:
+            self.error = e
+            return
 
-    def run(self):
-        seen = {}                                  # klíč -> text (i prázdný, ať se nehledá pořád)
         while True:
+            tick += 1
             try:
-                snap = self._snapshot()
+                s = mgr.get_current_session()
+                if s is None:
+                    with self.lock:
+                        self.playing = False
+                    time.sleep(0.5)
+                    continue
+
+                tl = s.get_timeline_properties()
+                pos = tl.position.total_seconds()
+                playing = int(s.get_playback_info().playback_status) == 4
+
+                if pos != last_pos:                       # čerstvý údaj: ukotvi hodiny
+                    now = time.monotonic()
+                    with self.lock:
+                        if self.playing and last_pos is not None:
+                            # o kolik se naše dopočítaná pozice minula se skutečnou
+                            self.drift = pos - (self.pos + (now - self.pos_at))
+                        self.pos, self.pos_at = pos, now
+                    last_pos = pos
+                with self.lock:
+                    self.playing = playing
+
+                if tick % 10 == 1:                        # jméno skladby stačí jednou za vteřinu
+                    props = loop.run_until_complete(s.try_get_media_properties_async())
+                    key = (props.artist or "", props.title or "")
+                    if key[1]:
+                        if key not in seen:
+                            seen[key] = fetch_lyrics(key[0], key[1], props.album_title or "",
+                                                     tl.end_time.total_seconds())
+                            found = len(seen[key])
+                            self.note = (f"{key[0]} - {key[1]}: "
+                                         + (f"text {found} radku" if found else "text nenalezen"))
+                        with self.lock:
+                            self.key, self.lines = key, seen[key]
             except Exception as e:
                 self.error = e
-                time.sleep(5)
+                time.sleep(2)
                 continue
-            if snap and snap["title"]:
-                key = (snap["artist"], snap["title"])
-                if key not in seen:
-                    seen[key] = fetch_lyrics(snap["artist"], snap["title"],
-                                             snap["album"], snap["dur"])
-                    found = len(seen[key])
-                    self.note = (f"{snap['artist']} - {snap['title']}: "
-                                 + (f"text {found} radku" if found else "text nenalezen"))
-                with self.lock:
-                    self.key, self.lines = key, seen[key]
-                    self.pos, self.pos_at = snap["pos"], time.monotonic()
-                    self.playing = snap["playing"]
-            else:
-                with self.lock:
-                    self.playing = False
-            time.sleep(1.0)
+            time.sleep(0.1)
 
     def line_now(self):
         """Řádka, která právě zní, nebo None."""

@@ -54,8 +54,13 @@ Zastavení: `Ctrl+C`, nebo vytvoř vedle skriptu soubor `eq.stop`.
 
 Co hraje, se čte z Windows (System Media Transport Controls), takže to funguje pro
 Spotify i cokoli jiného a **nepotřebuje žádné API klíče ani přihlášení**. Kromě
-názvu a interpreta to dá i pozici ve skladbě, podle které se text synchronizuje;
-mezi dotazy (jednou za vteřinu) se pozice dopočítává z hodin.
+názvu a interpreta to dá i pozici ve skladbě, podle které se text synchronizuje.
+
+Pozor na jednu věc: přehrávač pozici hlásí zřídka a skokem — naměřeno dvakrát za
+šest vteřin, přičemž hodnota pak poskočí o 4,5 s. Kdo se ptá jednou za vteřinu a
+odpověď bere jako aktuální, míjí se o vteřiny. Proto se tu pozice čte desetkrát
+za vteřinu a hodiny se ukotví přesně v okamžiku, kdy se ohlášená hodnota změní;
+mezi změnami se dopočítává z hodin. Zbytková chyba je pak **±0,03 s**.
 
 Text se stahuje z [LRCLIB](https://lrclib.net), veřejné databáze synchronizovaných
 textů, podle interpreta, názvu, alba a délky; když přesná shoda selže, zkusí se
