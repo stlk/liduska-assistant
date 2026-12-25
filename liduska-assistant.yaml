@@ -27,10 +27,12 @@ esp32:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  # The default (LIGHT) lets the chip sleep between the router's beacons, so every
-  # request waits 20-100 ms whatever its size: a 6-byte GET costs as much as a full
-  # frame. That caps uploaded animations at ~11 fps, well under the 30 fps the panel
-  # itself does. Keeping the radio awake costs a little power and makes the display answer at once
+  # The default (LIGHT) parks the chip between the router's beacons, which put ~60 ms
+  # on every command (ICMP 23-104 ms, the beacon rhythm); awake it answers in ~5 ms.
+  # This does not raise the frame rate of uploaded animations: one request occupies
+  # the handler for ~67 ms whether it carries 6 bytes or a whole frame, and that is
+  # lifted by sending frames over several connections at once (three reach ~38 fps),
+  # not by this. Keeping the radio on costs a little power, which USB can spare
   power_save_mode: none
   ap:
     ssid: "Liduska Setup"
