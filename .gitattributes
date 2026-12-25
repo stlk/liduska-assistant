@@ -1,5 +1,8 @@
 # Scripts run in bash on Windows too; CRLF would break them
 * text=auto eol=lf
+# ...ale cmd.exe chce CRLF
+*.cmd text eol=crlf
+
 *.png binary
 *.gif binary
 *.jpg binary

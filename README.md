@@ -93,7 +93,7 @@ Webové rozhraní a REST API ESPHome (`web_server` v3) na portu 80, bez Home Ass
 
 Snímek má 128×64 px, 1 bit na pixel, řádek po řádku, nejvyšší bit = pixel vlevo, tj. 1024 B. Animace se drží jen v RAM: nejvýš 48 snímků a firmware odmítne nahrání, po kterém by zbylo méně než 40 kB haldy. `liduska image` si limit zjistí a delší animaci rovnoměrně prořeďí.
 
-Živý obraz, snímek po snímku: jeden požadavek drží obsluhu asi 67 ms, ať nese 6 bajtů nebo celý snímek, takže přes jedno spojení projde kolem 13 snímků za sekundu. Požadavky se ale odbavují souběžně – třemi spojeními naráz se dostanete na ~38 snímků za sekundu a strop pak přebírá samotný panel: `update_interval: 33ms`, tedy 30 fps.
+Živý obraz, snímek po snímku: jeden požadavek drží obsluhu asi 67 ms, ať nese 6 bajtů nebo celý snímek, takže přes jedno spojení projde kolem 13 snímků za sekundu. Požadavky se ale odbavují souběžně – třemi spojeními naráz se dostanete na ~38 snímků za sekundu a strop pak přebírá samotný panel: `update_interval: 33ms`, tedy 30 fps. Hotový příklad je v [`ekvalizer/`](ekvalizer/): sloupce poskakující do rytmu hudby z počítače, na 30 fps.
 
 OLED se vypaluje, proto se obličej pořád trochu hýbe a pomalu putuje po displeji. Cokoli, co stojí (zpráva, nehybný obrázek, poslední snímek animace s `--once`), se nejpozději po 10 minutách vrátí na obličej; mění se to v `static_seconds` ve firmwaru. Animací ve smyčce se limit netýká.
 
