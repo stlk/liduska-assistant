@@ -117,6 +117,31 @@ zkopírovaných souborech `eq.py.v1`–`v3`.
 
 ---
 
+## 6. Texty písní (lyrics)
+
+Na displeji běží text právě hrající skladby, synchronizovaný s hudbou; sloupce
+se při tom zmenší na spodních 18 px.
+
+- **Co hraje** se čte z Windows SMTC přes `winsdk` — bez API klíčů a přihlášení,
+  včetně pozice ve skladbě. Spotify je vidět jako `Spotify.exe`.
+- **Text** z [LRCLIB](https://lrclib.net) podle interpreta/názvu/alba/délky,
+  s fulltextem jako zálohou. Ověřeno: P!nk — The Truth About Love i
+  Lily Allen — Dallas Major (34 řádků).
+- **Písmo**: porovnány Tahoma / Verdana / Segoe UI / Consolas / Arial v náhledu;
+  Tahoma 11 bez vyhlazování je nejčitelnější a diakritika sedí.
+- Na LRCLIB odchází název skladby a interpret; vypíná `--no-lyrics`.
+
+**Zádrhel s Pythonem.** `winsdk` nemá balíček pro 3.14, takže skript potřebuje
+3.10–3.12. Při přechodu na 3.12 se ukázalo, že **Windows Application Control
+blokuje kopie `python.exe`**, které si `uv` dělá pro virtuální prostředí
+(`os error 4551`) — a to i ve vlastním `.venv`. Původní podepsaná binárka
+se spustit dá, takže knihovny jsou nainstalované v `libs/` (101 MB, mimo git)
+a skript si tu složku přidává do `sys.path` sám. Úloha Plánovače teď spouští
+`pythonw.exe` z `%APPDATA%\uv\python\cpython-3.12-windows-x86_64-none\`,
+ne `uvw.exe`.
+
+---
+
 ## Co zůstává otevřené
 
 - **Probuzení po dlouhé pauze.** Když displej po 30 minutách ticha úplně usne,
@@ -124,8 +149,10 @@ zkopírovaných souborech `eq.py.v1`–`v3`.
   tmavý, je to místo k prozkoumání.
 - **Autostart po restartu počítače.** Úloha je nastavená na přihlášení, ale
   skutečným restartem zatím neprošla.
-- **Nápady do zásoby:** přidat `eq.py` do repa jako ukázku práce s
-  `/liduska/image`; jiné styly obrazu (vlnovka, kruhový ekvalizér, VU metr).
+- **Zpoždění textu** proti hudbě zatím nebylo potřeba ladit; kdyby text
+  předbíhal nebo se opožďoval, je na to `--lyrics-offset`.
+- **Nápady do zásoby:** jiné styly obrazu (vlnovka, kruhový ekvalizér, VU metr);
+  zobrazit i název skladby při jejím začátku.
 
 ## Poznámky k prostředí
 

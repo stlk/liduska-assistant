@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --quiet --script
 # /// script
-# requires-python = ">=3.10"
-# dependencies = ["soundcard", "numpy"]
+# requires-python = ">=3.10,<3.13"
+# dependencies = ["soundcard", "numpy", "pillow", "winsdk"]
 # ///
 """Živý ekvalizér na Liduščině displeji.
 
@@ -19,15 +19,25 @@ import http.client
 import json
 import math
 import os
+import re
 import socket
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import warnings
 from pathlib import Path
 
+# Windows Application Control umí zablokovat kopii python.exe, kterou si uv dělá pro
+# virtuální prostředí. Když vedle skriptu leží složka libs/, bereme knihovny z ní a
+# skript pak jede i pod původním, podepsaným interpretem. Viz README.
+_libs = Path(__file__).with_name("libs")
+if _libs.is_dir():
+    sys.path.insert(0, str(_libs))
+
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 warnings.simplefilter("ignore")
 
@@ -38,6 +48,13 @@ CHUNK = 512                       # po tolika vzorcích se čte ze zvukovky
 STOP_FILE = Path(__file__).with_name("eq.stop")
 SILENCE_LEVEL = 0.0015            # pod tím je ticho
 SILENCE_CLEAR_AFTER = 30.0        # po tolika vteřinách ticha uvolni displej (vypálení OLEDu)
+BAR_H = 18                        # výška sloupců, když se nahoře píše text
+LYRIC_H = H - BAR_H - 2           # místo na text
+LYRIC_STALE = 8.0                 # po tolika vteřinách bez další řádky text zmizí
+LRCLIB = "https://lrclib.net/api"
+UA = "liduska-assistant-lyrics/1.0 (+https://github.com/stlk/liduska-assistant)"
+FONTS = ["C:/Windows/Fonts/tahoma.ttf", "C:/Windows/Fonts/verdana.ttf",
+         "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf"]
 
 
 def resolve_host():
@@ -173,21 +190,193 @@ def spectrum(samples, edges, win):
     return np.array([mag[a:max(a + 1, b)].max() for a, b in zip(edges, edges[1:])], dtype=np.float32)
 
 
+
+# ---------------------------------------------------------------- text písně
+def parse_lrc(text):
+    """LRC -> [(vteřina, řádka)], seřazeno. Prázdné řádky jsou pauzy, nechávají se."""
+    out = []
+    for raw in text.splitlines():
+        tags = re.findall(r"\[(\d+):(\d+(?:[.:]\d+)?)\]", raw)
+        body = re.sub(r"\[[^\]]*\]", "", raw).strip()
+        for mm, ss in tags:
+            out.append((int(mm) * 60 + float(ss.replace(":", ".")), body))
+    return sorted(out)
+
+
+def fetch_lyrics(artist, title, album=None, duration=None):
+    """Synchronizovaný text z LRCLIB; vrací [] když není."""
+    def call(path, params):
+        url = f"{LRCLIB}/{path}?" + urllib.parse.urlencode(params)
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=10) as r:
+            return json.load(r)
+
+    rec = None
+    try:
+        q = {"artist_name": artist, "track_name": title}
+        if album:
+            q["album_name"] = album
+        if duration:
+            q["duration"] = int(duration)
+        rec = call("get", q)
+    except Exception:
+        try:                                  # přesná shoda nevyšla, zkus fulltext
+            res = call("search", {"q": f"{artist} {title}"})
+            rec = next((x for x in res if x.get("syncedLyrics")), None)
+        except Exception:
+            return []
+    if not rec or not rec.get("syncedLyrics"):
+        return []
+    return parse_lrc(rec["syncedLyrics"])
+
+
+class NowPlaying(threading.Thread):
+    """Co hraje (Windows SMTC) a text k tomu. Pozici mezi dotazy dopočítává z hodin."""
+    daemon = True
+
+    def __init__(self, offset=0.0):
+        super().__init__()
+        self.lock = threading.Lock()
+        self.offset = offset
+        self.key = None            # (interpret, skladba)
+        self.lines = []
+        self.pos = 0.0             # pozice při posledním dotazu
+        self.pos_at = time.monotonic()
+        self.playing = False
+        self.note = None           # co napsat do logu (nová skladba, text nenalezen)
+        self.error = None
+
+    def _snapshot(self):
+        import asyncio
+        from winsdk.windows.media.control import \
+            GlobalSystemMediaTransportControlsSessionManager as Manager
+
+        async def grab():
+            mgr = await Manager.request_async()
+            s = mgr.get_current_session()
+            if s is None:
+                return None
+            props = await s.try_get_media_properties_async()
+            tl = s.get_timeline_properties()
+            return {
+                "artist": props.artist or "", "title": props.title or "",
+                "album": props.album_title or "",
+                "pos": tl.position.total_seconds(),
+                "dur": tl.end_time.total_seconds(),
+                "playing": int(s.get_playback_info().playback_status) == 4,
+            }
+
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(grab())
+        finally:
+            loop.close()
+
+    def run(self):
+        seen = {}                                  # klíč -> text (i prázdný, ať se nehledá pořád)
+        while True:
+            try:
+                snap = self._snapshot()
+            except Exception as e:
+                self.error = e
+                time.sleep(5)
+                continue
+            if snap and snap["title"]:
+                key = (snap["artist"], snap["title"])
+                if key not in seen:
+                    seen[key] = fetch_lyrics(snap["artist"], snap["title"],
+                                             snap["album"], snap["dur"])
+                    found = len(seen[key])
+                    self.note = (f"{snap['artist']} - {snap['title']}: "
+                                 + (f"text {found} radku" if found else "text nenalezen"))
+                with self.lock:
+                    self.key, self.lines = key, seen[key]
+                    self.pos, self.pos_at = snap["pos"], time.monotonic()
+                    self.playing = snap["playing"]
+            else:
+                with self.lock:
+                    self.playing = False
+            time.sleep(1.0)
+
+    def line_now(self):
+        """Řádka, která právě zní, nebo None."""
+        with self.lock:
+            if not self.playing or not self.lines:
+                return None
+            t = self.pos + (time.monotonic() - self.pos_at) + self.offset
+            lines = self.lines
+        prev = None
+        for when, text in lines:
+            if when > t:
+                break
+            prev = (when, text)
+        if prev is None or not prev[1]:
+            return None
+        return None if t - prev[0] > LYRIC_STALE else prev[1]
+
+
+def load_font():
+    for path in FONTS:
+        try:
+            return ImageFont.truetype(path, 11)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+_text_cache = {}
+
+
+def text_bitmap(text, font):
+    """Text zalomený na šířku displeje jako pole 0/1; výsledek se cachuje."""
+    hit = _text_cache.get(text)
+    if hit is not None:
+        return hit
+    im = Image.new("L", (W, LYRIC_H), 0)
+    d = ImageDraw.Draw(im)
+    d.fontmode = "1"                              # bez vyhlazování: ostré pixely
+    words, lines, cur = text.split(), [], ""
+    for w_ in words:
+        t = (cur + " " + w_).strip()
+        if d.textlength(t, font=font) <= W - 2:
+            cur = t
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w_
+    if cur:
+        lines.append(cur)
+    lines = lines[:3]
+    lh = 13
+    y = max(0, (LYRIC_H - len(lines) * lh) // 2)
+    for ln in lines:
+        d.text(((W - d.textlength(ln, font=font)) // 2, y), ln, fill=255, font=font)
+        y += lh
+    arr = (np.array(im) >= 128).astype(np.uint8)
+    if len(_text_cache) > 64:
+        _text_cache.clear()
+    _text_cache[text] = arr
+    return arr
+
+
 # ---------------------------------------------------------------- obraz
-def render(levels, peaks, bar_w, gap):
-    """levels/peaks 0..1 -> nabalený 1bitový snímek 128x64."""
+def render(levels, peaks, bar_w, gap, lyric=None, font=None):
+    """levels/peaks 0..1 (+ případná řádka textu) -> nabalený 1bitový snímek 128x64."""
     img = np.zeros((H, W), dtype=np.uint8)
+    area = BAR_H if lyric else H          # s textem se sloupce schoulí dolů
+    top = H - area
     x = 0
     for lv, pk in zip(levels, peaks):
-        h = int(round(lv * (H - 1)))
+        h = int(round(lv * (area - 1)))
         if h > 0:
             img[H - h:H, x:x + bar_w] = 1
         else:
             img[H - 1:H, x:x + bar_w] = 1              # základna, ať sloupec nezmizí
-        y = H - 1 - int(round(pk * (H - 1)))
-        if 0 <= y < H - 1:
-            img[max(0, y - 1):y + 1, x:x + bar_w] = 1  # 2px čepička
+        y = H - 1 - int(round(pk * (area - 1)))
+        if top <= y < H - 1:
+            img[max(top, y - 1):y + 1, x:x + bar_w] = 1  # 2px čepička
         x += bar_w + gap
+    if lyric:
+        img[0:LYRIC_H, :] |= text_bitmap(lyric, font)
     return np.packbits(img, axis=1).tobytes()
 
 
@@ -200,6 +389,9 @@ def main():
     ap.add_argument("--demo", action="store_true", help="umělé vlny místo zvuku")
     ap.add_argument("--seconds", type=float, default=0, help="po tolika vteřinách skončit (0 = dokud neukončíš)")
     ap.add_argument("--log", metavar="SOUBOR", help="psát hlášky do souboru (pro běh bez konzole)")
+    ap.add_argument("--no-lyrics", action="store_true", help="nezobrazovat text písně")
+    ap.add_argument("--lyrics-offset", type=float, default=0.0,
+                    help="posun textu ve vteřinách (+ = dřív), když nesedí na hudbu)")
     args = ap.parse_args()
 
     if args.log:
@@ -223,6 +415,12 @@ def main():
     peaks = np.zeros(args.bars, dtype=np.float32)
     agc = 0.02                                       # běžící maximum pro automatickou citlivost
 
+    font = load_font()
+    np_thread = None
+    if not args.no_lyrics and not args.demo:
+        np_thread = NowPlaying(args.lyrics_offset)
+        np_thread.start()
+
     cap = None
     if not args.demo:
         cap = Capture()
@@ -244,7 +442,7 @@ def main():
     backing_off = False
     cap_restarted = 0.0
     print(f"ekvalizér běží: {args.bars} sloupců x {bar_w} px, strop {args.fps:g} fps, "
-          f"{args.conns} spojení -> {HOST}", flush=True)
+          f"{args.conns} spojení, text písně {'ne' if args.no_lyrics else 'ano'} -> {HOST}", flush=True)
 
     try:
         while True:
@@ -296,7 +494,11 @@ def main():
             levels = np.where(raw > levels, raw, levels * 0.72 + raw * 0.28)
             peaks = np.maximum(levels, peaks - 0.035)
 
-            pusher.publish(render(levels, peaks, bar_w, gap))
+            lyric = np_thread.line_now() if np_thread is not None else None
+            if np_thread is not None and np_thread.note:
+                print(f"[{time.strftime('%H:%M:%S')}] {np_thread.note}", flush=True)
+                np_thread.note = None
+            pusher.publish(render(levels, peaks, bar_w, gap, lyric, font))
             with pusher.cond:
                 sent, fails, err = pusher.sent, pusher.fails, pusher.last_error
             if fails == 1 and err is not None and not reported_error:

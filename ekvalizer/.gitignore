@@ -1,3 +1,5 @@
 eq.log
 eq.log.old
 eq.stop
+libs/
+.venv/

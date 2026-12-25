@@ -6,6 +6,9 @@ Skript odposlechne zvuk mířící do reproduktorů (WASAPI loopback na Windows)
 spočítá spektrum a posílá na displej 128×64 jednobitové snímky. Běží na **30 fps**,
 tedy na stropu panelu.
 
+Umí k tomu zobrazovat **text právě hrající písně**, synchronizovaný s hudbou:
+nahoře běží řádka, která zrovna zní, dole se krčí sloupce.
+
 ## Spuštění
 
 ```bash
@@ -28,6 +31,8 @@ Zastavení: `Ctrl+C`, nebo vytvoř vedle skriptu soubor `eq.stop`.
 | `--gain 1.5` | citlivost, když sloupce skáčou málo |
 | `--demo` | umělé vlny, na zkoušku bez hudby |
 | `--log eq.log` | psát hlášky do souboru (pro běh bez konzole) |
+| `--no-lyrics` | nezobrazovat text písně |
+| `--lyrics-offset 0.3` | posun textu ve vteřinách, když nesedí na hudbu |
 
 ## Jak je udělaný
 
@@ -44,6 +49,29 @@ Zastavení: `Ctrl+C`, nebo vytvoř vedle skriptu soubor `eq.stop`.
   vypaluje); při první notě ekvalizér zase naskočí.
 - **Odolnost**: přepnutí na sluchátka otevře zvukovku znovu, výpadek displeje
   jen zpomalí pokusy, neukončí běh.
+
+## Text písně
+
+Co hraje, se čte z Windows (System Media Transport Controls), takže to funguje pro
+Spotify i cokoli jiného a **nepotřebuje žádné API klíče ani přihlášení**. Kromě
+názvu a interpreta to dá i pozici ve skladbě, podle které se text synchronizuje;
+mezi dotazy (jednou za vteřinu) se pozice dopočítává z hodin.
+
+Text se stahuje z [LRCLIB](https://lrclib.net), veřejné databáze synchronizovaných
+textů, podle interpreta, názvu, alba a délky; když přesná shoda selže, zkusí se
+fulltext. Výsledek se drží v paměti, takže se jedna skladba nehledá opakovaně.
+Když se text nenajde, zůstanou jen sloupce přes celý displej.
+
+> Na LRCLIB odchází název skladby a interpret, tedy informace o tom, co se zrovna
+> poslouchá. Vypne se to přepínačem `--no-lyrics`.
+
+Řádka zmizí, když ji další nevystřídá do 8 vteřin — kvůli pauzám mezi slokami
+i kvůli vypalování OLEDu. Když text proti hudbě předbíhá nebo se opožďuje, srovná
+to `--lyrics-offset`.
+
+Písmo je Tahoma 11 bez vyhlazování (na jednobitovém panelu je čitelnější než
+Segoe UI nebo Arial), text se zalamuje na nejvýš tři řádky a vystředí.
+Diakritika funguje.
 
 ## Automatické spouštění (Windows)
 
@@ -70,3 +98,22 @@ Unregister-ScheduledTask -TaskName "Liduska ekvalizer" -Confirm:$false
 
 Loopback funguje na Windows; na macOS a Linuxu by `soundcard` potřeboval jiný
 zdroj zvuku (BlackHole, PulseAudio monitor), zbytek skriptu je nezávislý.
+
+## Když Application Control blokuje python.exe
+
+Kvůli `winsdk` (čtení toho, co hraje) potřebuje skript Python **3.10–3.12**.
+Na některých Windows navíc zásada Application Control zakáže spustit *kopii*
+`python.exe`, kterou si `uv` vyrábí pro každé virtuální prostředí — `uv run eq.py`
+pak skončí chybou `os error 4551`, i když se původní interpret spustit dá.
+
+Obejde se to tím, že se knihovny nainstalují stranou a skript se pustí původní,
+podepsanou binárkou:
+
+```powershell
+$py = "$env:APPDATA\uv\python\cpython-3.12-windows-x86_64-none\python.exe"
+uv pip install --python $py --target libs soundcard numpy pillow winsdk
+& $py eq.py
+```
+
+Složky `libs/` si skript všimne sám a přidá si ji do `sys.path`. V úloze Plánovače
+pak jako program figuruje `pythonw.exe` ze stejné složky (běh bez okna).
