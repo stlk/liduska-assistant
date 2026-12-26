@@ -1,6 +1,6 @@
 # Liduščin displej — stav prací
 
-Poslední aktualizace: **25. 12. 2026**
+Poslední aktualizace: **26. 12. 2026**
 
 Záznam toho, co se na displeji a kolem něj dělalo, včetně měření a slepých uliček.
 
@@ -149,6 +149,39 @@ ne `uvw.exe`.
 
 ---
 
+## 7. Tiché zaseknutí po přepnutí výstupu
+
+**Příznak (26. 12.):** spuštěný Spotify, ale na displeji zůstal obličej. Úloha
+Plánovače přitom běžela a proces žil — do logu jen od 25. 12. 23:12 nic nepřišel
+a poslední zpráva byla „ticho, displej uvolněn; čekám na hudbu".
+
+**Příčina.** `Capture` hlídalo jen výjimku ze zvukovky (`cap.error`). Jenže když
+se přepne výchozí výstup (monitor ↔ sluchátka) nebo se zvukovka uspí, WASAPI
+loopback **žádnou výjimku nevyhodí** — `record()` dál vrací samé nuly. Pro
+ekvalizér to vypadá jako ticho, takže po 30 s uvolní displej a čeká navěky na
+hudbu, která do něj už nikdy nedoteče. V logu to bylo vidět jen jako mlčení
+(ve stavu ticha se stavová řádka nepíše) a opakované `data discontinuity in
+recording`.
+
+**Oprava — hlídač zvukovky v hlavní smyčce.** Zvukovka se otevře znovu, když:
+
+| spouštěč | jak se pozná |
+|---|---|
+| výjimka ze zvukovky | `cap.error` (původní chování) |
+| zaseknutý proud | `cap.blocks` se 4 s nehnulo |
+| přepnutý výstup | `default_speaker_name()` ≠ `cap.device` (kontrola po 2 s) |
+| hraje do ticha | SMTC hlásí přehrávání, ale 12 s je `loud < SILENCE_LEVEL` |
+
+Poslední řádek je pojistka pro případ, kdy se jméno výstupu nezmění, a opírá se
+o to, že `NowPlaying` stejně už víme, jestli přehrávač hraje. Staré vlákno
+dostane `quit = True` a ukončí se, jakmile mu `record()` vrátí řízení (zaseknuté
+`record()` nejde přerušit, proto se mezitím otevře nové).
+
+Ověřeno: `Capture` plní `device`, `blocks` rostou, `quit` vlákno ukončí; po
+nasazení běží 29,5 fps a hlídač nehlásí plané poplachy.
+
+---
+
 ## Co zůstává otevřené
 
 - **Probuzení po dlouhé pauze.** Když displej po 30 minutách ticha úplně usne,
@@ -158,6 +191,10 @@ ne `uvw.exe`.
   skutečným restartem zatím neprošla.
 - **Zpoždění textu** proti hudbě zatím nebylo potřeba ladit; kdyby text
   předbíhal nebo se opožďoval, je na to `--lyrics-offset`.
+- **Ticho se v logu nepozná od poruchy.** Ve stavu ticha se stavová řádka
+  nepíše, takže zaseknutý ekvalizér vypadá v logu stejně jako vypnutá hudba.
+  Hlídač to teď spraví sám, ale heartbeat jednou za pár minut by příští
+  diagnózu zkrátil.
 - **Nápady do zásoby:** jiné styly obrazu (vlnovka, kruhový ekvalizér, VU metr);
   zobrazit i název skladby při jejím začátku.
 

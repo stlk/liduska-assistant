@@ -156,27 +156,41 @@ class Capture(threading.Thread):
         self.buf = np.zeros(WINDOW, dtype=np.float32)
         self.lock = threading.Lock()
         self.error = None
+        self.device = None       # z kterého výstupu odposloucháváme
+        self.blocks = 0          # přečtené bloky; podle nich se pozná zaseknutý proud
+        self.quit = False        # až record() vrátí řízení, vlákno skončí
 
     def run(self):
         warnings.simplefilter("ignore")
         try:
             import soundcard as sc
             spk = sc.default_speaker()
+            self.device = str(spk.name)
             mic = sc.get_microphone(str(spk.name), include_loopback=True)
             with mic.recorder(samplerate=SR, channels=1, blocksize=CHUNK) as rec:
                 buf = np.zeros(WINDOW, dtype=np.float32)
-                while True:
+                while not self.quit:
                     data = rec.record(numframes=CHUNK).reshape(-1).astype(np.float32)
                     n = min(len(data), WINDOW)
                     buf = np.concatenate([buf[n:], data[-n:]])
                     with self.lock:
                         self.buf = buf
+                        self.blocks += 1
         except Exception as e:
             self.error = e
 
     def read(self):
         with self.lock:
-            return self.buf
+            return self.buf, self.blocks
+
+
+def default_speaker_name():
+    """Jméno výchozího výstupu; None, když se ho nepodařilo zjistit."""
+    try:
+        import soundcard as sc
+        return str(sc.default_speaker().name)
+    except Exception:
+        return None
 
 
 def band_edges(nbars, lo=45.0, hi=16000.0):
@@ -451,6 +465,9 @@ def main():
     reported_error = False
     backing_off = False
     cap_restarted = 0.0
+    last_blocks, blocks_at = 0, time.time()   # hlídač: kdy naposled přišly vzorky
+    device_checked = 0.0                      # kdy se naposled ověřil výchozí výstup
+    hushed_since = None                       # od kdy hraje přehrávač do ticha
     print(f"ekvalizér běží: {args.bars} sloupců x {bar_w} px, strop {args.fps:g} fps, "
           f"{args.conns} spojení, text písně {'ne' if args.no_lyrics else 'ano'} -> {HOST}", flush=True)
 
@@ -471,17 +488,43 @@ def main():
                                for i in range(args.bars)], 0, 1).astype(np.float32)
                 loud = 1.0
             else:
+                samples, blocks = cap.read()
+                if blocks != last_blocks:
+                    last_blocks, blocks_at = blocks, now
+                loud = float(np.abs(samples).max())
+
+                # Hlídač zvukovky. Přepnutí výstupu ani uspání zvukovky nemusí vyhodit
+                # výjimku — proud jen zmlkne a tváří se jako ticho —, takže samotné
+                # cap.error nestačí; bez tohohle displej zůstane viset na obličeji.
+                reason = None
                 if cap.error:
-                    # typicky přepnutí na sluchátka nebo uspání zvukovky: zkus to znovu
+                    reason = f"zvuk vypadl ({cap.error})"
+                elif now - blocks_at > 4:
+                    reason = "zvukovka přestala dodávat vzorky"
+                elif loud >= SILENCE_LEVEL:
+                    hushed_since = None
+                elif np_thread is not None and np_thread.playing:
+                    hushed_since = hushed_since or now
+                    if now - hushed_since > 12:
+                        reason = "přehrávač hraje, ale do odposlechu nejde nic"
+                if reason is None and now - device_checked > 2:
+                    device_checked = now
+                    name = default_speaker_name()
+                    if name and cap.device and name != cap.device:
+                        reason = f"výstup se přepnul na {name}"
+
+                if reason is not None:
                     if now - cap_restarted > 3:
-                        print(f"zvuk vypadl ({cap.error}); otevírám zvukovku znovu", flush=True)
+                        print(f"[{time.strftime('%H:%M:%S')}] {reason}; "
+                              "otevírám zvukovku znovu", flush=True)
+                        cap.quit = True            # staré vlákno skončí, až record() povolí
                         cap = Capture()
                         cap.start()
                         cap_restarted = now
+                        hushed_since = None
+                        last_blocks, blocks_at = 0, now + 2   # nech nový proud naběhnout
                     time.sleep(0.5)
                     continue
-                samples = cap.read()
-                loud = float(np.abs(samples).max())
                 mag = spectrum(samples, edges, win) ** 0.42      # komprese dynamiky
                 agc = max(float(mag.max()), agc * 0.96, 0.02)    # automatická citlivost
                 raw = np.clip(mag / agc * args.gain, 0, 1)
